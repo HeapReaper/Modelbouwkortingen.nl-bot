@@ -42,3 +42,15 @@ Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `
 ## Multi-server uitnodiging
 
 Gebruik in het Discord Developer Portal onder **OAuth2 → URL Generator** de scopes `bot` en `applications.commands`. De bot heeft geen geprivilegieerde Gateway Intents nodig (alleen `Guilds` en `GuildMessages`; bij een directe `@mention` levert Discord de berichttekst zonder `Message Content Intent`).
+
+## Docker / Coolify
+
+De repository bevat een [Dockerfile](Dockerfile). Voor Coolify:
+
+1. Kies **Dockerfile** als build pack (geen poort nodig; dit is een Discord Gateway bot zonder HTTP-server).
+2. Zet de environment variables in Coolify:
+   - `DISCORD_TOKEN`
+   - `API_URL` (bijv. `https://modelbouwkortingen.nl/api/producten`)
+   - `API_TOKEN`
+3. Start de container: globale slash commands worden bij opstarten automatisch gesynchroniseerd.
+
