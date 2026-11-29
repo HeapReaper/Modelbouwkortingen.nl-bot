@@ -45,5 +45,6 @@ export function loadConfig(opts = {}) {
     apiToken,
     devGuildId,
     wishlistFile: process.env.WISHLIST_FILE?.trim() || "./data/wishlists.json",
+    sessionFile: process.env.SESSION_FILE?.trim() || "./data/search-sessions.json",
   };
 }

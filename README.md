@@ -43,7 +43,7 @@ Minimalistische multi-server Discord.js bot die producten en deals ophaalt via d
    npm start
    ```
 
-De lijst wordt lokaal opgeslagen als `data/wishlists.json`. Stel `WISHLIST_FILE` in om een ander pad te gebruiken. In Coolify kies je **Volume Mount** met destination `/app/data` om de lijst na herdeploy te behouden. Een **Directory Mount** kan ook, maar de bronmap op de server moet schrijfbaar zijn voor containergebruiker `node` (UID 1000).
+De lijst wordt lokaal opgeslagen als `data/wishlists.json`. Zoekresultaatsessies worden opgeslagen als `data/search-sessions.json` en verlopen na twee uur. Stel `WISHLIST_FILE` of `SESSION_FILE` in om een ander pad te gebruiken. In Coolify kies je **Volume Mount** met destination `/app/data` om deze bestanden na herdeploy te behouden. Een **Directory Mount** kan ook, maar de bronmap op de server moet schrijfbaar zijn voor containergebruiker `node` (UID 1000).
 
 ## Multi-server uitnodiging
 

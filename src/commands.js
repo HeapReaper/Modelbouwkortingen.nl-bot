@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { ApiError, searchDeals, searchProducts } from "./api.js";
 import { renderSearchResponse } from "./render.js";
+import { getSearchSession, saveSearchSession, updateSearchSession } from "./session-store.js";
 import { listSavedProducts, removeSavedProduct, saveProduct } from "./wishlist.js";
 
 const DEFAULT_PAGE_SIZE = 5;
-const SESSION_TTL_MS = 30 * 60 * 1000;
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 export const CATEGORY_CHOICES = [
   { name: "RC Auto's", value: "rc-autos" },
@@ -38,18 +39,6 @@ const DEAL_CATEGORY_CHOICES = [
   { name: "Drones", value: "drone" },
   ...CATEGORY_CHOICES.filter((choice) => !["rc-autos", "helicopters", "drones"].includes(choice.value)),
 ];
-
-const sessions = new Map();
-
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [id, session] of sessions.entries()) {
-    if (now - session.updatedAt > SESSION_TTL_MS) {
-      sessions.delete(id);
-    }
-  }
-}, 5 * 60 * 1000);
-cleanupTimer.unref();
 
 function addCategoryOption(opt) {
   return opt
@@ -160,16 +149,16 @@ export const commandDefinitions = [
 
 export const commandsJson = commandDefinitions.map((cmd) => cmd.toJSON());
 
-function createSession(filters, data, dealsOnly) {
+async function createSession(filePath, filters, data, dealsOnly) {
   const sessionId = randomBytes(6).toString("hex");
-  sessions.set(sessionId, {
+  await saveSearchSession(filePath, sessionId, {
     filters,
     dealsOnly,
     products: Array.isArray(data.products) ? data.products : [],
     page: Math.max(1, Number(data.page ?? 1)),
     totalPages: Math.max(1, Number(data.totalPages ?? 1)),
     updatedAt: Date.now(),
-  });
+  }, SESSION_TTL_MS);
   return sessionId;
 }
 
@@ -187,7 +176,7 @@ async function executeProductQuery(interaction, config, filters, opts = {}) {
     const data = opts.dealsOnly
       ? await searchDeals(config, filters)
       : await searchProducts(config, filters);
-    const sessionId = createSession(filters, data, Boolean(opts.dealsOnly));
+    const sessionId = await createSession(config.sessionFile, filters, data, Boolean(opts.dealsOnly));
     const payload = renderSearchResponse(data, sessionId, opts);
     await interaction.editReply(payload);
   } catch (err) {
@@ -328,18 +317,17 @@ export async function handleButtonInteraction(interaction, config) {
   if (interaction.customId.startsWith("save:")) {
     const [, sessionId, rawIndex] = interaction.customId.split(":");
     const index = Number(rawIndex);
-    const session = sessions.get(sessionId);
-    const product = session?.products?.[index];
-    if (!product) {
-      await interaction.reply({
-        content: "Deze zoekresultaten zijn verlopen. Zoek het product opnieuw om het te bewaren.",
-        ephemeral: true,
-      });
-      return;
-    }
     // Bevestig de Discord-interactie vóór filesystem-I/O; anders verloopt de knop na ~3s.
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
+      const session = await getSearchSession(config.sessionFile, sessionId, SESSION_TTL_MS);
+      const product = session?.products?.[index];
+      if (!product) {
+        await interaction.editReply({
+          content: "Deze zoekresultaten zijn verlopen. Zoek het product opnieuw om het te bewaren.",
+        });
+        return;
+      }
       const result = await saveProduct(config.wishlistFile, interaction.user.id, product);
       const content = result.full
         ? "Je bewaarde lijst is vol (maximaal 50 producten). Verwijder eerst iets met `/verwijder_bewaard`."
@@ -366,24 +354,22 @@ export async function handleButtonInteraction(interaction, config) {
   const [, sessionId, action] = interaction.customId.split(":");
   if (!sessionId || (action !== "prev" && action !== "next")) return;
 
-  const session = sessions.get(sessionId);
-  if (!session || Date.now() - session.updatedAt > SESSION_TTL_MS) {
-    sessions.delete(sessionId);
-    await interaction.reply({
-      content: "Deze zoekresultaten zijn verlopen. Gebruik `/zoek` of `/deals` opnieuw.",
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
-  }
-
-  const targetPage =
-    action === "prev"
-      ? Math.max(1, session.page - 1)
-      : Math.min(session.totalPages, session.page + 1);
-
   await interaction.deferUpdate();
 
   try {
+    const session = await getSearchSession(config.sessionFile, sessionId, SESSION_TTL_MS);
+    if (!session) {
+      await interaction.followUp({
+        content: "Deze zoekresultaten zijn verlopen. Gebruik `/zoek` of `/deals` opnieuw.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const targetPage =
+      action === "prev"
+        ? Math.max(1, session.page - 1)
+        : Math.min(session.totalPages, session.page + 1);
     const data = await (session.dealsOnly ? searchDeals : searchProducts)(config, {
       ...session.filters,
       pagina: targetPage,
@@ -392,6 +378,7 @@ export async function handleButtonInteraction(interaction, config) {
     session.totalPages = Math.max(1, Number(data.totalPages ?? session.totalPages));
     session.products = Array.isArray(data.products) ? data.products : [];
     session.updatedAt = Date.now();
+    await updateSearchSession(config.sessionFile, sessionId, session, SESSION_TTL_MS);
 
     const payload = renderSearchResponse(data, sessionId, {
       dealsOnly: session.dealsOnly,
@@ -484,7 +471,7 @@ export async function handleMentionMessage(message, config) {
     };
     try {
       const data = await searchDeals(config, filters);
-      const sessionId = createSession(filters, data, true);
+      const sessionId = await createSession(config.sessionFile, filters, data, true);
       const payload = renderSearchResponse(data, sessionId, { dealsOnly: true });
       await message.reply({ ...payload, allowedMentions: { repliedUser: false } });
     } catch (err) {
@@ -510,7 +497,7 @@ export async function handleMentionMessage(message, config) {
 
   try {
     const data = await searchProducts(config, filters);
-    const sessionId = createSession(filters, data, false);
+    const sessionId = await createSession(config.sessionFile, filters, data, false);
     const payload = renderSearchResponse(data, sessionId, { dealsOnly: false });
     await message.reply({
       ...payload,
