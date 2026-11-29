@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { ApiError, searchProducts } from "./api.js";
 import { renderSearchResponse } from "./render.js";
+import { listSavedProducts, removeSavedProduct, saveProduct } from "./wishlist.js";
 
 const DEFAULT_PAGE_SIZE = 5;
 const SESSION_TTL_MS = 30 * 60 * 1000;
@@ -128,6 +129,20 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName("info")
     .setDescription("Informatie over de Modelbouwkortingen.nl bot"),
+
+  new SlashCommandBuilder()
+    .setName("bewaard")
+    .setDescription("Bekijk je persoonlijk bewaarde producten")
+    .addIntegerOption((opt) =>
+      opt.setName("pagina").setDescription("Pagina van je lijst (10 producten per pagina)").setMinValue(1).setMaxValue(5),
+    ),
+
+  new SlashCommandBuilder()
+    .setName("verwijder_bewaard")
+    .setDescription("Verwijder een product uit je bewaarde lijst")
+    .addIntegerOption((opt) =>
+      opt.setName("nummer").setDescription("Nummer uit /bewaard").setRequired(true).setMinValue(1).setMaxValue(50),
+    ),
 ];
 
 export const commandsJson = commandDefinitions.map((cmd) => cmd.toJSON());
@@ -137,6 +152,7 @@ function createSession(filters, data, dealsOnly) {
   sessions.set(sessionId, {
     filters,
     dealsOnly,
+    products: Array.isArray(data.products) ? data.products : [],
     page: Math.max(1, Number(data.page ?? 1)),
     totalPages: Math.max(1, Number(data.totalPages ?? 1)),
     updatedAt: Date.now(),
@@ -215,6 +231,49 @@ export async function handleChatInputCommand(interaction, config) {
     return;
   }
 
+  if (interaction.commandName === "bewaard") {
+    const items = await listSavedProducts(config.wishlistFile, interaction.user.id);
+    if (items.length === 0) {
+      await interaction.reply({
+        content: "Je hebt nog geen producten bewaard. Zoek iets met `/zoek` of `/deals` en klik op 🔖 Bewaar.",
+        ephemeral: true,
+      });
+      return;
+    }
+    const page = interaction.options.getInteger("pagina") ?? 1;
+    const pageCount = Math.ceil(items.length / 10);
+    const selectedPage = Math.min(page, pageCount);
+    const start = (selectedPage - 1) * 10;
+    const lines = items.slice(start, start + 10).map((item, index) => {
+      const number = start + index + 1;
+      const price = item.price === null ? "" : ` · € ${item.price.toFixed(2).replace(".", ",")}`;
+      const link = item.url ? `([bekijk](${item.url}))` : "";
+      return `**${number}. ${item.name}**${price} ${link}`;
+    });
+    const embed = new EmbedBuilder()
+      .setColor(0xd2161e)
+      .setTitle(`Jouw bewaarde producten (${items.length}/50)`)
+      .setDescription(lines.join("\n"))
+      .setFooter({ text: `Pagina ${selectedPage} / ${pageCount} · Verwijderen: /verwijder_bewaard nummer:<nummer>` });
+    await interaction.reply({ embeds: [embed], ephemeral: true });
+    return;
+  }
+
+  if (interaction.commandName === "verwijder_bewaard") {
+    const result = await removeSavedProduct(
+      config.wishlistFile,
+      interaction.user.id,
+      interaction.options.getInteger("nummer"),
+    );
+    await interaction.reply({
+      content: result
+        ? `Verwijderd: **${result.product.name}**. Je hebt nog ${result.count} bewaarde producten.`
+        : "Dat nummer staat niet in je lijst. Bekijk de nummers met `/bewaard`.",
+      ephemeral: true,
+    });
+    return;
+  }
+
   if (interaction.commandName === "info") {
     const serverCount = interaction.client.guilds.cache.size;
     const embed = new EmbedBuilder()
@@ -228,6 +287,8 @@ export async function handleChatInputCommand(interaction, config) {
           "**Commando's**",
           "• `/zoek` — Zoek op trefwoord, categorie, merk, webshop, prijs of voorraad",
           "• `/deals` — Bekijk de nieuwste of hoogste RC-kortingen",
+          "• Klik op 🔖 bij een zoekresultaat om het product te bewaren; bekijk je lijst met `/bewaard`",
+          "• `/verwijder_bewaard` — Verwijder een product uit je persoonlijke lijst",
           "• `/info` — Toon deze informatie",
           "• `@Modelbouwkortingen.nl <productnaam>` — Direct zoeken door de bot te taggen",
         ].join("\n"),
@@ -249,6 +310,28 @@ export async function handleChatInputCommand(interaction, config) {
  * @param {{ apiUrl: string; apiToken: string }} config
  */
 export async function handleButtonInteraction(interaction, config) {
+  if (interaction.customId.startsWith("save:")) {
+    const [, sessionId, rawIndex] = interaction.customId.split(":");
+    const index = Number(rawIndex);
+    const session = sessions.get(sessionId);
+    const product = session?.products?.[index];
+    if (!product) {
+      await interaction.reply({
+        content: "Deze zoekresultaten zijn verlopen. Zoek het product opnieuw om het te bewaren.",
+        ephemeral: true,
+      });
+      return;
+    }
+    const result = await saveProduct(config.wishlistFile, interaction.user.id, product);
+    const content = result.full
+      ? "Je bewaarde lijst is vol (maximaal 50 producten). Verwijder eerst iets met `/verwijder_bewaard`."
+      : result.updated
+        ? `Bijgewerkt in je lijst: **${product.name}**.`
+        : `Bewaard: **${product.name}**. Bekijk je lijst met `/bewaard`.`;
+    await interaction.reply({ content, ephemeral: true });
+    return;
+  }
+
   if (!interaction.customId.startsWith("page:")) return;
 
   const [, sessionId, action] = interaction.customId.split(":");
@@ -278,6 +361,7 @@ export async function handleButtonInteraction(interaction, config) {
     });
     session.page = Math.max(1, Number(data.page ?? targetPage));
     session.totalPages = Math.max(1, Number(data.totalPages ?? session.totalPages));
+    session.products = Array.isArray(data.products) ? data.products : [];
     session.updatedAt = Date.now();
 
     const payload = renderSearchResponse(data, sessionId, {

@@ -11,6 +11,9 @@ Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `
 - `/deals` — Bekijk direct actuele RC-kortingen (eventueel gefilterd op categorie of minimale korting).
 - `/info` — Overzicht van de bot en het aantal actieve servers.
 - `@Modelbouwkortingen.nl <productnaam>` — Tag de bot met een productnaam om direct dezelfde zoekresultaten met afbeeldingen en paginatieknoppen te krijgen.
+- 🔖 **Bewaar** onder zoekresultaten — Sla een product op in je persoonlijke lijst.
+- `/bewaard` — Bekijk je opgeslagen producten (maximaal 50; 10 per pagina).
+- `/verwijder_bewaard nummer:<nummer>` — Verwijder een product uit je lijst.
 
 ## Installatie
 
@@ -39,6 +42,8 @@ Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `
    npm start
    ```
 
+De lijst wordt lokaal opgeslagen als `data/wishlists.json`. Stel `WISHLIST_FILE` in om een ander pad te gebruiken. In Coolify koppel je voor behoud na herdeploy een persistent volume aan `/app/data` (of gebruik `WISHLIST_FILE` met het pad van je volume).
+
 ## Multi-server uitnodiging
 
 Gebruik in het Discord Developer Portal onder **OAuth2 → URL Generator** de scopes `bot` en `applications.commands`. De bot heeft geen geprivilegieerde Gateway Intents nodig (alleen `Guilds` en `GuildMessages`; bij een directe `@mention` levert Discord de berichttekst zonder `Message Content Intent`).
@@ -52,5 +57,6 @@ De repository bevat een [Dockerfile](Dockerfile). Voor Coolify:
    - `DISCORD_TOKEN`
    - `API_URL` (bijv. `https://modelbouwkortingen.nl/api/producten`)
    - `API_TOKEN`
+   - Koppel een persistent volume aan `/app/data` zodat bewaarde producten een herdeploy overleven.
 3. Start de container: globale slash commands worden bij opstarten automatisch gesynchroniseerd.
 

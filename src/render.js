@@ -161,15 +161,26 @@ export function renderSearchResponse(data, sessionId, opts = {}) {
   const largeImage = products.length === 1;
   const embeds = products.slice(0, 10).map((product, index, arr) => {
     const embed = buildProductEmbed(product, { largeImage });
+    embed.setFooter({ text: `Resultaat ${index + 1} · Modelbouwkortingen.nl` });
     if (index === arr.length - 1) {
       embed.setFooter({
-        text: `Modelbouwkortingen.nl · Pagina ${page} van ${totalPages}`,
+        text: `Resultaat ${index + 1} · Pagina ${page} van ${totalPages}`,
       });
     }
     return embed;
   });
 
   const components = [];
+  const saveButtons = products.slice(0, 10).map((_, index) =>
+    new ButtonBuilder()
+      .setCustomId(`save:${sessionId}:${index}`)
+      .setLabel(`Bewaar ${index + 1}`)
+      .setEmoji("🔖")
+      .setStyle(ButtonStyle.Primary),
+  );
+  for (let i = 0; i < saveButtons.length; i += 5) {
+    components.push(new ActionRowBuilder().addComponents(saveButtons.slice(i, i + 5)));
+  }
   if (totalPages > 1) {
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()

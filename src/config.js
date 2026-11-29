@@ -44,5 +44,6 @@ export function loadConfig(opts = {}) {
     apiUrl: normalizeApiUrl(rawApiUrl),
     apiToken,
     devGuildId,
+    wishlistFile: process.env.WISHLIST_FILE?.trim() || "./data/wishlists.json",
   };
 }
