@@ -322,13 +322,22 @@ export async function handleButtonInteraction(interaction, config) {
       });
       return;
     }
-    const result = await saveProduct(config.wishlistFile, interaction.user.id, product);
-    const content = result.full
-      ? "Je bewaarde lijst is vol (maximaal 50 producten). Verwijder eerst iets met `/verwijder_bewaard`."
-      : result.updated
-        ? `Bijgewerkt in je lijst: **${product.name}**.`
-        : `Bewaard: **${product.name}**. Bekijk je lijst met `/bewaard`.`;
-    await interaction.reply({ content, ephemeral: true });
+    // Bevestig de Discord-interactie vóór filesystem-I/O; anders verloopt de knop na ~3s.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const result = await saveProduct(config.wishlistFile, interaction.user.id, product);
+      const content = result.full
+        ? "Je bewaarde lijst is vol (maximaal 50 producten). Verwijder eerst iets met `/verwijder_bewaard`."
+        : result.updated
+          ? `Bijgewerkt in je lijst: **${product.name}**.`
+          : `Bewaard: **${product.name}**. Bekijk je lijst met `/bewaard`.`;
+      await interaction.editReply({ content });
+    } catch (err) {
+      console.error("[bot] Kon product niet bewaren:", err);
+      await interaction.editReply({
+        content: "Opslaan is mislukt. Controleer of de map voor de bewaarde producten schrijfbaar is.",
+      });
+    }
     return;
   }
 
