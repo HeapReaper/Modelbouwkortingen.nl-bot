@@ -1,5 +1,8 @@
 # Modelbouwkortingen.nl Discord bot
 
+> **Dit is een AI-project.** De code (website en crawler) is grotendeels geschreven met AI, en daarna door een mens nagekeken, getest en
+> uitgerold.
+
 Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `/api/producten` van Modelbouwkortingen.nl.
 
 ## Commando's
