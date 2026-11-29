@@ -1,1 +1,41 @@
 # Modelbouwkortingen.nl Discord bot
+
+Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `/api/producten` van Modelbouwkortingen.nl.
+
+## Commando's
+
+- `/zoek` — Zoek op trefwoord, categorie, merk, webshop, voorraad, maximale prijs en sortering, met afbeeldingen en **Vorige / Volgende** paginatieknoppen.
+- `/deals` — Bekijk direct actuele RC-kortingen (eventueel gefilterd op categorie of minimale korting).
+- `/info` — Overzicht van de bot en het aantal actieve servers.
+- `@Modelbouwkortingen.nl <productnaam>` — Tag de bot met een productnaam om direct dezelfde zoekresultaten met afbeeldingen en paginatieknoppen te krijgen.
+
+## Installatie
+
+1. Installeer dependencies:
+   ```bash
+   npm install
+   ```
+
+2. Maak een `.env` bestand aan op basis van `.env.example`:
+   ```bash
+   cp .env.example .env
+   ```
+   Vul in:
+   - `DISCORD_TOKEN`: Je Discord bot token
+   - `DISCORD_CLIENT_ID`: Application / Client ID van je Discord bot
+   - `API_URL`: URL naar het producten-endpoint (bijv. `https://modelbouwkortingen.nl/api/producten`)
+   - `API_TOKEN`: Bearer token (`INTERNAL_API_TOKEN` uit Modelbouwkortingen.nl)
+
+3. Registreer de globale slash commands (voor alle servers):
+   ```bash
+   npm run deploy
+   ```
+
+4. Start de bot:
+   ```bash
+   npm start
+   ```
+
+## Multi-server uitnodiging
+
+Gebruik in het Discord Developer Portal onder **OAuth2 → URL Generator** de scopes `bot` en `applications.commands`. De bot heeft geen geprivilegieerde Gateway Intents nodig (alleen `Guilds` en `GuildMessages`; bij een directe `@mention` levert Discord de berichttekst zonder `Message Content Intent`).

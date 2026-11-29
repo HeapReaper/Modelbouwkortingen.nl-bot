@@ -1,0 +1,367 @@
+import { randomBytes } from "node:crypto";
+import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { ApiError, searchProducts } from "./api.js";
+import { renderSearchResponse } from "./render.js";
+
+const DEFAULT_PAGE_SIZE = 5;
+const SESSION_TTL_MS = 30 * 60 * 1000;
+
+export const CATEGORY_CHOICES = [
+  { name: "RC Auto's", value: "rc-autos" },
+  { name: "Vliegtuigen", value: "vliegtuigen" },
+  { name: "Helicopters", value: "helicopters" },
+  { name: "Drones", value: "drones" },
+  { name: "Boten", value: "boten" },
+  { name: "Werkvoertuigen", value: "werkvoertuigen" },
+  { name: "Tanks & Militair", value: "tanks" },
+  { name: "Zenders & Ontvangers", value: "zenders" },
+  { name: "Elektronica", value: "elektronica" },
+  { name: "Accu's & Laders", value: "accus-laders" },
+  { name: "Onderdelen", value: "onderdelen" },
+  { name: "Gereedschap", value: "gereedschap" },
+  { name: "Overig", value: "overig" },
+];
+
+export const SORT_CHOICES = [
+  { name: "Relevantie", value: "relevantie" },
+  { name: "Prijs (laag → hoog)", value: "prijs-laag" },
+  { name: "Prijs (hoog → laag)", value: "prijs-hoog" },
+  { name: "Hoogste korting", value: "korting" },
+  { name: "Nieuwste eerst", value: "nieuw" },
+];
+
+const DEAL_SORT_CHOICES = SORT_CHOICES.filter((c) => c.value !== "relevantie");
+
+const sessions = new Map();
+
+const cleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions.entries()) {
+    if (now - session.updatedAt > SESSION_TTL_MS) {
+      sessions.delete(id);
+    }
+  }
+}, 5 * 60 * 1000);
+cleanupTimer.unref();
+
+function addCategoryOption(opt) {
+  return opt
+    .setName("categorie")
+    .setDescription("Filter op productcategorie")
+    .addChoices(...CATEGORY_CHOICES);
+}
+
+function addLimitOption(opt) {
+  return opt
+    .setName("aantal")
+    .setDescription("Producten per pagina (1-10, standaard 5; 1 = grote afbeelding)")
+    .setMinValue(1)
+    .setMaxValue(10);
+}
+
+export const commandDefinitions = [
+  new SlashCommandBuilder()
+    .setName("zoek")
+    .setDescription("Zoek RC-producten en aanbiedingen via Modelbouwkortingen.nl")
+    .addStringOption((opt) =>
+      opt
+        .setName("zoekterm")
+        .setDescription("Zoekwoord, model of artikelnummer (min. 3 tekens)")
+        .setMaxLength(100),
+    )
+    .addStringOption(addCategoryOption)
+    .addStringOption((opt) =>
+      opt
+        .setName("merk")
+        .setDescription("Filter op merk (bijv. Traxxas, Arrma, Tamiya)")
+        .setMaxLength(100),
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName("webshop")
+        .setDescription("Filter op webshop (bijv. toprc, toemen, wetronic)")
+        .setMaxLength(60),
+    )
+    .addBooleanOption((opt) =>
+      opt
+        .setName("alleen_deals")
+        .setDescription("Alleen afgeprijsde producten tonen"),
+    )
+    .addBooleanOption((opt) =>
+      opt
+        .setName("op_voorraad")
+        .setDescription("Alleen producten op voorraad tonen"),
+    )
+    .addNumberOption((opt) =>
+      opt
+        .setName("max_prijs")
+        .setDescription("Maximale prijs in euro's")
+        .setMinValue(0.01),
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName("sorteer")
+        .setDescription("Sortering van de resultaten")
+        .addChoices(...SORT_CHOICES),
+    )
+    .addIntegerOption(addLimitOption),
+
+  new SlashCommandBuilder()
+    .setName("deals")
+    .setDescription("Bekijk actuele RC-kortingen op Modelbouwkortingen.nl")
+    .addStringOption(addCategoryOption)
+    .addIntegerOption((opt) =>
+      opt
+        .setName("min_korting")
+        .setDescription("Minimale korting in procenten (bijv. 20)")
+        .setMinValue(1)
+        .setMaxValue(99),
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName("sorteer")
+        .setDescription("Sortering (standaard nieuwste deals)")
+        .addChoices(...DEAL_SORT_CHOICES),
+    )
+    .addIntegerOption(addLimitOption),
+
+  new SlashCommandBuilder()
+    .setName("info")
+    .setDescription("Informatie over de Modelbouwkortingen.nl bot"),
+];
+
+export const commandsJson = commandDefinitions.map((cmd) => cmd.toJSON());
+
+function createSession(filters, data, dealsOnly) {
+  const sessionId = randomBytes(6).toString("hex");
+  sessions.set(sessionId, {
+    filters,
+    dealsOnly,
+    page: Math.max(1, Number(data.page ?? 1)),
+    totalPages: Math.max(1, Number(data.totalPages ?? 1)),
+    updatedAt: Date.now(),
+  });
+  return sessionId;
+}
+
+/**
+ * Voert een zoek- of deals-opdracht uit en plaatst het resultaat met paginatie.
+ * @param {import("discord.js").ChatInputCommandInteraction} interaction
+ * @param {{ apiUrl: string; apiToken: string }} config
+ * @param {import("./api.js").ProductFilters} filters
+ * @param {{ dealsOnly?: boolean }} [opts]
+ */
+async function executeProductQuery(interaction, config, filters, opts = {}) {
+  await interaction.deferReply();
+
+  try {
+    const data = await searchProducts(config, filters);
+    const sessionId = createSession(filters, data, Boolean(opts.dealsOnly));
+    const payload = renderSearchResponse(data, sessionId, opts);
+    await interaction.editReply(payload);
+  } catch (err) {
+    const message =
+      err instanceof ApiError
+        ? err.message
+        : "Er ging iets mis bij het ophalen van de producten.";
+    if (!(err instanceof ApiError)) {
+      console.error("[bot] Onverwachte fout bij zoeken:", err);
+    }
+    await interaction.editReply({
+      content: `⚠️ ${message}`,
+      embeds: [],
+      components: [],
+    });
+  }
+}
+
+/**
+ * Handelt slash commands af.
+ * @param {import("discord.js").ChatInputCommandInteraction} interaction
+ * @param {{ apiUrl: string; apiToken: string }} config
+ */
+export async function handleChatInputCommand(interaction, config) {
+  if (interaction.commandName === "zoek") {
+    const filters = {
+      q: interaction.options.getString("zoekterm") ?? undefined,
+      categorie: interaction.options.getString("categorie") ?? undefined,
+      merk: interaction.options.getString("merk") ?? undefined,
+      shop: interaction.options.getString("webshop") ?? undefined,
+      deals: interaction.options.getBoolean("alleen_deals") ?? undefined,
+      voorraad: interaction.options.getBoolean("op_voorraad") ?? undefined,
+      max: interaction.options.getNumber("max_prijs") ?? undefined,
+      sort: interaction.options.getString("sorteer") ?? undefined,
+      limit: interaction.options.getInteger("aantal") ?? DEFAULT_PAGE_SIZE,
+      pagina: 1,
+    };
+
+    await executeProductQuery(interaction, config, filters, {
+      dealsOnly: Boolean(filters.deals),
+    });
+    return;
+  }
+
+  if (interaction.commandName === "deals") {
+    const filters = {
+      categorie: interaction.options.getString("categorie") ?? undefined,
+      korting: interaction.options.getInteger("min_korting") ?? undefined,
+      sort: interaction.options.getString("sorteer") ?? "nieuw",
+      deals: true,
+      limit: interaction.options.getInteger("aantal") ?? DEFAULT_PAGE_SIZE,
+      pagina: 1,
+    };
+
+    await executeProductQuery(interaction, config, filters, { dealsOnly: true });
+    return;
+  }
+
+  if (interaction.commandName === "info") {
+    const serverCount = interaction.client.guilds.cache.size;
+    const embed = new EmbedBuilder()
+      .setColor(0xd2161e)
+      .setTitle("Modelbouwkortingen.nl Bot")
+      .setURL("https://modelbouwkortingen.nl")
+      .setDescription(
+        [
+          "Zoek direct RC-modellen, onderdelen en aanbiedingen vanuit Discord.",
+          "",
+          "**Commando's**",
+          "• `/zoek` — Zoek op trefwoord, categorie, merk, webshop, prijs of voorraad",
+          "• `/deals` — Bekijk de nieuwste of hoogste RC-kortingen",
+          "• `/info` — Toon deze informatie",
+          "• `@Modelbouwkortingen.nl <productnaam>` — Direct zoeken door de bot te taggen",
+        ].join("\n"),
+      )
+      .setFooter({
+        text: `Actief op ${serverCount} ${serverCount === 1 ? "server" : "servers"}`,
+      });
+
+    await interaction.reply({
+      embeds: [embed],
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+}
+
+/**
+ * Handelt Vorige / Volgende paginatieknoppen af.
+ * @param {import("discord.js").ButtonInteraction} interaction
+ * @param {{ apiUrl: string; apiToken: string }} config
+ */
+export async function handleButtonInteraction(interaction, config) {
+  if (!interaction.customId.startsWith("page:")) return;
+
+  const [, sessionId, action] = interaction.customId.split(":");
+  if (!sessionId || (action !== "prev" && action !== "next")) return;
+
+  const session = sessions.get(sessionId);
+  if (!session || Date.now() - session.updatedAt > SESSION_TTL_MS) {
+    sessions.delete(sessionId);
+    await interaction.reply({
+      content: "Deze zoekresultaten zijn verlopen. Gebruik `/zoek` of `/deals` opnieuw.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  const targetPage =
+    action === "prev"
+      ? Math.max(1, session.page - 1)
+      : Math.min(session.totalPages, session.page + 1);
+
+  await interaction.deferUpdate();
+
+  try {
+    const data = await searchProducts(config, {
+      ...session.filters,
+      pagina: targetPage,
+    });
+    session.page = Math.max(1, Number(data.page ?? targetPage));
+    session.totalPages = Math.max(1, Number(data.totalPages ?? session.totalPages));
+    session.updatedAt = Date.now();
+
+    const payload = renderSearchResponse(data, sessionId, {
+      dealsOnly: session.dealsOnly,
+    });
+    await interaction.editReply(payload);
+  } catch (err) {
+    const message =
+      err instanceof ApiError
+        ? err.message
+        : "Er ging iets mis bij het laden van de volgende pagina.";
+    if (!(err instanceof ApiError)) {
+      console.error("[bot] Onverwachte fout bij paginatie:", err);
+    }
+    await interaction.followUp({
+      content: `⚠️ ${message}`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+}
+
+/**
+ * Haalt de zoekterm uit een bericht waarin de bot getagd is, of null als er geen directe bot-tag in de tekst staat.
+ * @param {string} content
+ * @param {string} botId
+ * @returns {string | null}
+ */
+export function extractMentionQuery(content, botId) {
+  if (!content || !botId) return null;
+  const escapedId = botId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mentionPattern = new RegExp(`<@!?${escapedId}>`, "g");
+  if (!mentionPattern.test(content)) return null;
+  return content.replace(mentionPattern, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Handelt berichten af waarin de bot wordt getagd met een productnaam.
+ * @param {import("discord.js").Message} message
+ * @param {{ apiUrl: string; apiToken: string }} config
+ */
+export async function handleMentionMessage(message, config) {
+  if (message.author.bot || message.system) return;
+  const botId = message.client.user?.id;
+  if (!botId || !message.mentions.users.has(botId)) return;
+
+  const query = extractMentionQuery(message.content, botId);
+  if (query === null) return;
+
+  if (!query) {
+    await message.reply({
+      content:
+        "Tag mij met een productnaam om te zoeken, bijvoorbeeld `@Modelbouwkortingen.nl Arrma Kraton`, of gebruik `/zoek`.",
+      allowedMentions: { repliedUser: false },
+    });
+    return;
+  }
+
+  await message.channel.sendTyping().catch(() => {});
+
+  const filters = {
+    q: query.slice(0, 100),
+    limit: DEFAULT_PAGE_SIZE,
+    pagina: 1,
+  };
+
+  try {
+    const data = await searchProducts(config, filters);
+    const sessionId = createSession(filters, data, false);
+    const payload = renderSearchResponse(data, sessionId, { dealsOnly: false });
+    await message.reply({
+      ...payload,
+      allowedMentions: { repliedUser: false },
+    });
+  } catch (err) {
+    const errMessage =
+      err instanceof ApiError
+        ? err.message
+        : "Er ging iets mis bij het ophalen van de producten.";
+    if (!(err instanceof ApiError)) {
+      console.error("[bot] Onverwachte fout bij mention-zoekopdracht:", err);
+    }
+    await message.reply({
+      content: `⚠️ ${errMessage}`,
+      allowedMentions: { repliedUser: false },
+    });
+  }
+}
