@@ -9,6 +9,14 @@ import { loadConfig } from "./config.js";
 
 const config = loadConfig();
 
+function commandSchema(command) {
+  return JSON.stringify({
+    name: command.name,
+    description: command.description,
+    options: command.options ?? [],
+  });
+}
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
 });
@@ -24,10 +32,13 @@ client.once(Events.ClientReady, async (readyClient) => {
 
   try {
     const existing = await readyClient.application.commands.fetch();
-    const expectedNames = new Set(commandsJson.map((c) => c.name));
+    const expectedCommands = new Map(commandsJson.map((command) => [command.name, command]));
     const inSync =
-      existing.size === expectedNames.size &&
-      existing.every((cmd) => expectedNames.has(cmd.name));
+      existing.size === expectedCommands.size &&
+      existing.every((command) => {
+        const expected = expectedCommands.get(command.name);
+        return expected && commandSchema(command) === commandSchema(expected);
+      });
 
     if (!inSync) {
       await readyClient.application.commands.set(commandsJson);

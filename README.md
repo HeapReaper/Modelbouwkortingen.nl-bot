@@ -3,14 +3,15 @@
 > **Dit is een AI-project.** De code (website en crawler) is grotendeels geschreven met AI, en daarna door een mens nagekeken, getest en
 > uitgerold.
 
-Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `/api/producten` van Modelbouwkortingen.nl.
+Minimalistische multi-server Discord.js bot die producten en deals ophaalt via de API van Modelbouwkortingen.nl.
 
 ## Commando's
 
 - `/zoek` — Zoek op trefwoord, categorie, merk, webshop, voorraad, maximale prijs en sortering, met afbeeldingen en **Vorige / Volgende** paginatieknoppen.
-- `/deals` — Bekijk direct actuele RC-kortingen (eventueel gefilterd op categorie of minimale korting).
+- `/deals` — Zoek actuele RC-deals, met categorie-, kortings- en sorteerfilters.
 - `/info` — Overzicht van de bot en het aantal actieve servers.
 - `@Modelbouwkortingen.nl <productnaam>` — Tag de bot met een productnaam om direct dezelfde zoekresultaten met afbeeldingen en paginatieknoppen te krijgen.
+- `@Modelbouwkortingen.nl deals auto` — Zoek deals per categorie (ook `deals helicopter/helikopter`, `deals drone`, enz.).
 - 🔖 **Bewaar** onder zoekresultaten — Sla een product op in je persoonlijke lijst.
 - `/bewaard` — Bekijk je opgeslagen producten (maximaal 50; 10 per pagina).
 - `/verwijder_bewaard nummer:<nummer>` — Verwijder een product uit je lijst.

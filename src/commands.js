@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
-import { ApiError, searchProducts } from "./api.js";
+import { ApiError, searchDeals, searchProducts } from "./api.js";
 import { renderSearchResponse } from "./render.js";
 import { listSavedProducts, removeSavedProduct, saveProduct } from "./wishlist.js";
 
@@ -32,6 +32,12 @@ export const SORT_CHOICES = [
 ];
 
 const DEAL_SORT_CHOICES = SORT_CHOICES.filter((c) => c.value !== "relevantie");
+const DEAL_CATEGORY_CHOICES = [
+  { name: "RC Auto's", value: "rc-autos" },
+  { name: "Helikopters", value: "helicopter" },
+  { name: "Drones", value: "drone" },
+  ...CATEGORY_CHOICES.filter((choice) => !["rc-autos", "helicopters", "drones"].includes(choice.value)),
+];
 
 const sessions = new Map();
 
@@ -50,6 +56,13 @@ function addCategoryOption(opt) {
     .setName("categorie")
     .setDescription("Filter op productcategorie")
     .addChoices(...CATEGORY_CHOICES);
+}
+
+function addDealsCategoryOption(opt) {
+  return opt
+    .setName("categorie")
+    .setDescription("Filter deals op categorie")
+    .addChoices(...DEAL_CATEGORY_CHOICES);
 }
 
 function addLimitOption(opt) {
@@ -110,7 +123,7 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName("deals")
     .setDescription("Bekijk actuele RC-kortingen op Modelbouwkortingen.nl")
-    .addStringOption(addCategoryOption)
+    .addStringOption(addDealsCategoryOption)
     .addIntegerOption((opt) =>
       opt
         .setName("min_korting")
@@ -121,7 +134,7 @@ export const commandDefinitions = [
     .addStringOption((opt) =>
       opt
         .setName("sorteer")
-        .setDescription("Sortering (standaard nieuwste deals)")
+        .setDescription("Sortering van de deals (standaard hoogste korting)")
         .addChoices(...DEAL_SORT_CHOICES),
     )
     .addIntegerOption(addLimitOption),
@@ -171,7 +184,9 @@ async function executeProductQuery(interaction, config, filters, opts = {}) {
   await interaction.deferReply();
 
   try {
-    const data = await searchProducts(config, filters);
+    const data = opts.dealsOnly
+      ? await searchDeals(config, filters)
+      : await searchProducts(config, filters);
     const sessionId = createSession(filters, data, Boolean(opts.dealsOnly));
     const payload = renderSearchResponse(data, sessionId, opts);
     await interaction.editReply(payload);
@@ -221,8 +236,7 @@ export async function handleChatInputCommand(interaction, config) {
     const filters = {
       categorie: interaction.options.getString("categorie") ?? undefined,
       korting: interaction.options.getInteger("min_korting") ?? undefined,
-      sort: interaction.options.getString("sorteer") ?? "nieuw",
-      deals: true,
+      sort: interaction.options.getString("sorteer") ?? "korting",
       limit: interaction.options.getInteger("aantal") ?? DEFAULT_PAGE_SIZE,
       pagina: 1,
     };
@@ -286,11 +300,12 @@ export async function handleChatInputCommand(interaction, config) {
           "",
           "**Commando's**",
           "• `/zoek` — Zoek op trefwoord, categorie, merk, webshop, prijs of voorraad",
-          "• `/deals` — Bekijk de nieuwste of hoogste RC-kortingen",
+          "• `/deals` — Zoek deals per categorie, bijvoorbeeld auto's, helikopters of drones",
           "• Klik op 🔖 bij een zoekresultaat om het product te bewaren; bekijk je lijst met `/bewaard`",
           "• `/verwijder_bewaard` — Verwijder een product uit je persoonlijke lijst",
           "• `/info` — Toon deze informatie",
-          "• `@Modelbouwkortingen.nl <productnaam>` — Direct zoeken door de bot te taggen",
+          "• `@Modelbouwkortingen.nl deals drone` — Deals zoeken door de bot te taggen",
+          "• `@Modelbouwkortingen.nl <productnaam>` — Direct producten zoeken door de bot te taggen",
         ].join("\n"),
       )
       .setFooter({
@@ -369,7 +384,7 @@ export async function handleButtonInteraction(interaction, config) {
   await interaction.deferUpdate();
 
   try {
-    const data = await searchProducts(config, {
+    const data = await (session.dealsOnly ? searchDeals : searchProducts)(config, {
       ...session.filters,
       pagina: targetPage,
     });
@@ -411,6 +426,31 @@ export function extractMentionQuery(content, botId) {
   return content.replace(mentionPattern, " ").replace(/\s+/g, " ").trim();
 }
 
+function parseDealsMentionQuery(query) {
+  const match = /^deals(?:\s+(.+))?$/iu.exec(query.trim());
+  if (!match) return null;
+
+  const rawRemainder = (match[1] || "").trim();
+  const remainder = rawRemainder.toLocaleLowerCase("nl-NL").replace(/\s+/g, " ");
+  const aliases = new Map([
+    ["auto", "rc-autos"], ["autos", "rc-autos"], ["auto's", "rc-autos"],
+    ["rc auto", "rc-autos"], ["rc autos", "rc-autos"],
+    ["helicopter", "helicopter"], ["helicopters", "helicopter"],
+    ["helikopter", "helicopter"], ["helikopters", "helicopter"],
+    ["drone", "drone"], ["drones", "drone"],
+    ["vliegtuig", "vliegtuigen"], ["vliegtuigen", "vliegtuigen"],
+    ["boot", "boten"], ["boten", "boten"],
+  ]);
+  const category = aliases.get(remainder) ?? remainder
+    .split(/[\/|]+/)
+    .map((part) => aliases.get(part.trim()))
+    .find(Boolean);
+  return {
+    categorie: category,
+    q: remainder && !category ? rawRemainder : undefined,
+  };
+}
+
 /**
  * Handelt berichten af waarin de bot wordt getagd met een productnaam.
  * @param {import("discord.js").Message} message
@@ -430,6 +470,33 @@ export async function handleMentionMessage(message, config) {
         "Tag mij met een productnaam om te zoeken, bijvoorbeeld `@Modelbouwkortingen.nl Arrma Kraton`, of gebruik `/zoek`.",
       allowedMentions: { repliedUser: false },
     });
+    return;
+  }
+
+  const dealsQuery = parseDealsMentionQuery(query);
+  if (dealsQuery) {
+    await message.channel.sendTyping().catch(() => {});
+    const filters = {
+      ...dealsQuery,
+      sort: "korting",
+      limit: DEFAULT_PAGE_SIZE,
+      pagina: 1,
+    };
+    try {
+      const data = await searchDeals(config, filters);
+      const sessionId = createSession(filters, data, true);
+      const payload = renderSearchResponse(data, sessionId, { dealsOnly: true });
+      await message.reply({ ...payload, allowedMentions: { repliedUser: false } });
+    } catch (err) {
+      const errMessage = err instanceof ApiError
+        ? err.message
+        : "Er ging iets mis bij het ophalen van de deals.";
+      if (!(err instanceof ApiError)) console.error("[bot] Onverwachte fout bij deals-mention:", err);
+      await message.reply({
+        content: `⚠️ ${errMessage}`,
+        allowedMentions: { repliedUser: false },
+      });
+    }
     return;
   }
 

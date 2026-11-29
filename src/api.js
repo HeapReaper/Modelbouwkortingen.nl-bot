@@ -33,8 +33,10 @@ export class ApiError extends Error {
  * @param {ProductFilters} filters
  * @param {typeof fetch} [fetchImpl]
  */
-export async function searchProducts(config, filters = {}, fetchImpl = fetch) {
+async function requestProducts(config, endpoint, filters, fetchImpl) {
   const url = new URL(config.apiUrl);
+  url.pathname = endpoint;
+  url.search = "";
 
   const entries = [
     ["q", filters.q],
@@ -92,9 +94,23 @@ export async function searchProducts(config, filters = {}, fetchImpl = fetch) {
     throw new ApiError(message, { status: res.status, code });
   }
 
+  if (endpoint === "/api/deals" && data && !Array.isArray(data.products) && Array.isArray(data.deals)) {
+    data.products = data.deals;
+  }
+
   if (!data || !Array.isArray(data.products)) {
     throw new ApiError("Ongeldig antwoord ontvangen van de producten-API.");
   }
 
   return data;
+}
+
+export function searchProducts(config, filters = {}, fetchImpl = fetch) {
+  return requestProducts(config, "/api/producten", filters, fetchImpl);
+}
+
+/** Roept GET /api/deals aan. */
+export function searchDeals(config, filters = {}, fetchImpl = fetch) {
+  const { deals, ...dealFilters } = filters;
+  return requestProducts(config, "/api/deals", dealFilters, fetchImpl);
 }
