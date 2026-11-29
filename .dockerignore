@@ -1,0 +1,8 @@
+node_modules
+.git
+.gitignore
+.env
+.env.*
+test
+README.md
+.DS_Store
