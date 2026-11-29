@@ -330,7 +330,7 @@ export async function handleButtonInteraction(interaction, config) {
         ? "Je bewaarde lijst is vol (maximaal 50 producten). Verwijder eerst iets met `/verwijder_bewaard`."
         : result.updated
           ? `Bijgewerkt in je lijst: **${product.name}**.`
-          : `Bewaard: **${product.name}**. Bekijk je lijst met `/bewaard`.`;
+          : `Bewaard: **${product.name}**. Bekijk je lijst met /bewaard.`;
       await interaction.editReply({ content });
     } catch (err) {
       console.error("[bot] Kon product niet bewaren:", err);
