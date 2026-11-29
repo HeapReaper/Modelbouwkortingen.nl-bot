@@ -334,8 +334,13 @@ export async function handleButtonInteraction(interaction, config) {
       await interaction.editReply({ content });
     } catch (err) {
       console.error("[bot] Kon product niet bewaren:", err);
+      const storageHint = err?.code === "EACCES" || err?.code === "EPERM"
+        ? "De opslagmap is niet schrijfbaar voor de bot. Gebruik in Coolify een Volume Mount op `/app/data`."
+        : err?.code === "ENOENT"
+          ? "De opslagmap bestaat niet of `WISHLIST_FILE` wijst naar een ongeldige locatie."
+          : "Controleer de Coolify-logs voor de opslagfout.";
       await interaction.editReply({
-        content: "Opslaan is mislukt. Controleer of de map voor de bewaarde producten schrijfbaar is.",
+        content: `Opslaan is mislukt. ${storageHint}`,
       });
     }
     return;

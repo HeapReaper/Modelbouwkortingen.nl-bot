@@ -42,7 +42,7 @@ Minimalistische multi-server Discord.js bot die producten en deals ophaalt via `
    npm start
    ```
 
-De lijst wordt lokaal opgeslagen als `data/wishlists.json`. Stel `WISHLIST_FILE` in om een ander pad te gebruiken. In Coolify koppel je voor behoud na herdeploy een persistent volume aan `/app/data` (of gebruik `WISHLIST_FILE` met het pad van je volume).
+De lijst wordt lokaal opgeslagen als `data/wishlists.json`. Stel `WISHLIST_FILE` in om een ander pad te gebruiken. In Coolify kies je **Volume Mount** met destination `/app/data` om de lijst na herdeploy te behouden. Een **Directory Mount** kan ook, maar de bronmap op de server moet schrijfbaar zijn voor containergebruiker `node` (UID 1000).
 
 ## Multi-server uitnodiging
 
@@ -57,6 +57,6 @@ De repository bevat een [Dockerfile](Dockerfile). Voor Coolify:
    - `DISCORD_TOKEN`
    - `API_URL` (bijv. `https://modelbouwkortingen.nl/api/producten`)
    - `API_TOKEN`
-   - Koppel een persistent volume aan `/app/data` zodat bewaarde producten een herdeploy overleven.
+   - Voeg onder Persistent Storage een **Volume Mount** toe met destination `/app/data` zodat bewaarde producten een herdeploy overleven.
 3. Start de container: globale slash commands worden bij opstarten automatisch gesynchroniseerd.
 
