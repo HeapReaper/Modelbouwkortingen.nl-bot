@@ -1,6 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "discord.js";
 
 const BRAND_COLOR = 0xd2161e;
+const BERLINSKI_IMAGE_HOSTS = new Set(["modellbau-berlinski.de", "www.modellbau-berlinski.de"]);
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
 const euroFmt = new Intl.NumberFormat("nl-NL", {
   style: "currency",
   currency: "EUR",
@@ -50,7 +54,7 @@ export function normalizeHttpUrl(raw, fallbackBase) {
 export function buildProductEmbed(product, opts = {}) {
   const siteUrl = normalizeHttpUrl(product.siteUrl);
   const shopUrl = normalizeHttpUrl(product.url, siteUrl ?? undefined);
-  const imageUrl = normalizeHttpUrl(product.imageUrl, siteUrl ?? undefined);
+  const imageUrl = opts.imageUrl ?? normalizeHttpUrl(product.imageUrl, siteUrl ?? undefined);
 
   const priceLineParts = [`**${euroFmt.format(product.price)}**`];
   const strikePrice =
@@ -116,6 +120,96 @@ export function buildProductEmbed(product, opts = {}) {
   return embed;
 }
 
+async function fetchImageAttachment(product, index) {
+  const imageUrl = normalizeHttpUrl(product.imageUrl);
+  if (!imageUrl) return null;
+
+  const parsedUrl = new URL(imageUrl);
+  if (parsedUrl.protocol !== "https:" || !BERLINSKI_IMAGE_HOSTS.has(parsedUrl.hostname)) {
+    return null;
+  }
+
+  try {
+    const response = await fetch(imageUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; ModelbouwkortingenBot/1.0)",
+        ...(product.url ? { Referer: product.url } : {}),
+        Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok || !response.body) {
+      console.warn(`[bot] Berlinski-afbeelding gaf HTTP ${response.status} terug (${parsedUrl.hostname}).`);
+      return null;
+    }
+
+    const mimeType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const extensions = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+    };
+    const extension = extensions[mimeType];
+    if (!extension) {
+      console.warn(`[bot] Berlinski-afbeelding heeft onbruikbaar content-type (${mimeType || "onbekend"}).`);
+      return null;
+    }
+
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (declaredLength > MAX_IMAGE_BYTES) {
+      await response.body.cancel();
+      return null;
+    }
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let byteLength = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > MAX_IMAGE_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+
+    return {
+      attachment: Buffer.concat(chunks, byteLength),
+      name: `berlinski-${randomBytes(4).toString("hex")}-${index + 1}.${extension}`,
+    };
+  } catch (err) {
+    console.warn(`[bot] Berlinski-afbeelding ophalen mislukt (${parsedUrl.hostname}):`, err.message);
+    return null;
+  }
+}
+
+async function fetchBerlinskiAttachments(products) {
+  const imageUrls = new Map();
+  const files = [];
+  let totalBytes = 0;
+
+  for (let start = 0; start < Math.min(products.length, 10); start += 4) {
+    const batch = products.slice(start, start + 4);
+    const fetched = await Promise.all(
+      batch.map((product, batchIndex) => fetchImageAttachment(product, start + batchIndex)),
+    );
+    for (let offset = 0; offset < fetched.length; offset += 1) {
+      const file = fetched[offset];
+      if (!file) continue;
+      if (totalBytes + file.attachment.length > MAX_TOTAL_IMAGE_BYTES) break;
+      totalBytes += file.attachment.length;
+      const productIndex = start + offset;
+      imageUrls.set(productIndex, `attachment://${file.name}`);
+      files.push(file);
+    }
+  }
+
+  return { imageUrls, files };
+}
+
 /**
  * Bouwt het volledige bericht (content, embeds, paginatieknoppen) voor een API-resultaat.
  * @param {Record<string, any>} data
@@ -160,7 +254,10 @@ export function renderSearchResponse(data, sessionId, opts = {}) {
 
   const largeImage = products.length === 1;
   const embeds = products.slice(0, 10).map((product, index, arr) => {
-    const embed = buildProductEmbed(product, { largeImage });
+    const embed = buildProductEmbed(product, {
+      largeImage,
+      imageUrl: opts.imageUrls?.get(index),
+    });
     embed.setFooter({ text: `Resultaat ${index + 1} · Modelbouwkortingen.nl` });
     if (index === arr.length - 1) {
       embed.setFooter({
@@ -208,5 +305,16 @@ export function renderSearchResponse(data, sessionId, opts = {}) {
     content: headerParts.join(" · "),
     embeds,
     components,
+  };
+}
+
+/** Haalt Berlinski-afbeeldingen op en voegt ze als Discord-bijlagen toe. */
+export async function renderSearchResponseWithImages(data, sessionId, opts = {}) {
+  const products = Array.isArray(data.products) ? data.products : [];
+  const { imageUrls, files } = await fetchBerlinskiAttachments(products);
+  return {
+    ...renderSearchResponse(data, sessionId, { ...opts, imageUrls }),
+    attachments: [],
+    ...(files.length > 0 ? { files } : {}),
   };
 }

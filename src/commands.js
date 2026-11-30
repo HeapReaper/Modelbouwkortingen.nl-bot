@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { ApiError, searchDeals, searchProducts } from "./api.js";
-import { renderSearchResponse } from "./render.js";
+import { renderSearchResponseWithImages } from "./render.js";
 import { getSearchSession, saveSearchSession, updateSearchSession } from "./session-store.js";
 import { listSavedProducts, removeSavedProduct, saveProduct } from "./wishlist.js";
 
@@ -177,7 +177,7 @@ async function executeProductQuery(interaction, config, filters, opts = {}) {
       ? await searchDeals(config, filters)
       : await searchProducts(config, filters);
     const sessionId = await createSession(config.sessionFile, filters, data, Boolean(opts.dealsOnly));
-    const payload = renderSearchResponse(data, sessionId, opts);
+    const payload = await renderSearchResponseWithImages(data, sessionId, opts);
     await interaction.editReply(payload);
   } catch (err) {
     const message =
@@ -380,7 +380,7 @@ export async function handleButtonInteraction(interaction, config) {
     session.updatedAt = Date.now();
     await updateSearchSession(config.sessionFile, sessionId, session, SESSION_TTL_MS);
 
-    const payload = renderSearchResponse(data, sessionId, {
+    const payload = await renderSearchResponseWithImages(data, sessionId, {
       dealsOnly: session.dealsOnly,
     });
     await interaction.editReply(payload);
@@ -472,7 +472,7 @@ export async function handleMentionMessage(message, config) {
     try {
       const data = await searchDeals(config, filters);
       const sessionId = await createSession(config.sessionFile, filters, data, true);
-      const payload = renderSearchResponse(data, sessionId, { dealsOnly: true });
+      const payload = await renderSearchResponseWithImages(data, sessionId, { dealsOnly: true });
       await message.reply({ ...payload, allowedMentions: { repliedUser: false } });
     } catch (err) {
       const errMessage = err instanceof ApiError
@@ -498,7 +498,7 @@ export async function handleMentionMessage(message, config) {
   try {
     const data = await searchProducts(config, filters);
     const sessionId = await createSession(config.sessionFile, filters, data, false);
-    const payload = renderSearchResponse(data, sessionId, { dealsOnly: false });
+    const payload = await renderSearchResponseWithImages(data, sessionId, { dealsOnly: false });
     await message.reply({
       ...payload,
       allowedMentions: { repliedUser: false },
